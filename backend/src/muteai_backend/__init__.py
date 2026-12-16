@@ -1,0 +1,1 @@
+"""MuteAI backend package."""

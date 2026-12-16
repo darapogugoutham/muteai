@@ -1,0 +1,11 @@
+{
+  "name": "muteai",
+  "private": true,
+  "workspaces": ["frontend"],
+  "scripts": {
+    "dev": "concurrently --kill-others --names backend,frontend,worker \"make dev-backend\" \"make dev-frontend\" \"make dev-worker\""
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.2"
+  }
+}
