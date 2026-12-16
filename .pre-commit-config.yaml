@@ -1,0 +1,18 @@
+repos:
+  - repo: local
+    hooks:
+      - id: ruff-check
+        name: ruff check
+        entry: .venv/bin/python -m ruff check --fix
+        language: system
+        types: [python]
+      - id: ruff-format
+        name: ruff format
+        entry: .venv/bin/python -m ruff format
+        language: system
+        types: [python]
+      - id: prettier
+        name: prettier
+        entry: node_modules/.bin/prettier --write
+        language: system
+        files: ^frontend/.*\.(css|html|js|json|jsx|ts|tsx|yaml|yml)$

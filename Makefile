@@ -16,13 +16,13 @@ dev-worker:
 	$(PYTHON) -m celery -A muteai_worker.celery_app:app worker --loglevel=info
 
 test:
-	$(PYTHON) -m unittest discover -s backend/tests -v || test $$? -eq 5
-	$(PYTHON) -m unittest discover -s worker/tests -v || test $$? -eq 5
+	$(PYTHON) -m pytest
 	$(NPM) run test --workspace frontend
 
 lint:
 	$(PYTHON) -m ruff check backend worker
 	$(PYTHON) -m ruff format --check backend worker
+	$(PYTHON) -m mypy
 	$(NPM) run lint --workspace frontend
 	$(NPM) run format:check --workspace frontend
 
