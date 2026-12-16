@@ -12,5 +12,8 @@ dependencies = [
     "python-dotenv>=1,<2",
 ]
 
+[project.optional-dependencies]
+asr = ["whisperx>=3.8.4,<3.9"]
+
 [tool.hatch.build.targets.wheel]
 packages = ["src/muteai_worker"]

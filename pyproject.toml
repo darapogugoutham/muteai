@@ -18,7 +18,9 @@ extend-exclude = ["node_modules"]
 select = ["E", "F", "I"]
 
 [tool.pytest.ini_options]
+addopts = ["--import-mode=importlib", "-m", "not integration"]
 testpaths = ["backend/tests", "worker/tests"]
+markers = ["integration: runs a real model and may download model weights"]
 
 [tool.mypy]
 python_version = "3.11"

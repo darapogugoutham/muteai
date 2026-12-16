@@ -33,6 +33,7 @@ media/
 uploads/
 *.mp3
 *.wav
+!worker/tests/fixtures/known_speech.wav
 *.flac
 *.aac
 *.ogg

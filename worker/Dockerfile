@@ -7,6 +7,6 @@ RUN apt-get update \
 WORKDIR /app
 COPY worker/pyproject.toml /app/worker/pyproject.toml
 COPY worker/src /app/worker/src
-RUN python -m pip install --no-cache-dir -e /app/worker
+RUN python -m pip install --no-cache-dir -e '/app/worker[asr]'
 
 CMD ["celery", "-A", "muteai_worker.celery_app:app", "worker", "--loglevel=info"]
