@@ -1,7 +1,7 @@
 # MuteAI
 
-Monorepo scaffold only. No application routes, UI features, or background tasks
-have been implemented.
+Monorepo scaffold with an API health endpoint. No product routes, UI features,
+or background tasks have been implemented.
 
 ## Structure
 
@@ -29,8 +29,38 @@ make dev
 
 `make dev` starts all three processes and stops the others if one exits. Stop
 development with Ctrl+C. FastAPI serves at `http://localhost:8000` (built-in API
-docs at `/docs`); Vite normally serves at `http://localhost:5173` and prints its
-actual URL. The frontend is intentionally blank.
+docs at `/docs`, health at `/health`); Vite normally serves at
+`http://localhost:5173` and prints its actual URL. The frontend is intentionally
+blank.
+
+## Docker Compose development stack
+
+Docker Compose starts the API, Celery worker, Redis, PostgreSQL, and the Vite
+development server. The API and worker images include FFmpeg. PostgreSQL has a
+persistent named volume; the application does not access the database yet.
+Redis is the worker's message broker. Source directories are mounted so backend
+and frontend changes appear during development.
+
+Set the PostgreSQL variables in your local `.env` using `.env.example` as a
+template. If `.env` already exists, add the new `POSTGRES_DB`, `POSTGRES_USER`,
+and `POSTGRES_PASSWORD` lines rather than overwriting your values. The Compose
+worker uses `redis://redis:6379/0` internally; `CELERY_BROKER_URL` in `.env`
+is for `make dev` on the host. `API_PORT` and `FRONTEND_PORT` are optional host
+port overrides. All required Compose variables are listed in `.env.example`.
+
+```sh
+docker compose up --build --wait -d
+docker compose ps
+curl -i http://localhost:8000/health
+docker compose exec api ffmpeg -version
+docker compose exec worker ffmpeg -version
+```
+
+The health request should return HTTP 200 with `{"status":"ok"}`. `docker
+compose ps` should show all five services healthy. Open the Vite server at
+`http://localhost:5173`. If you already run `make dev`, stop it first or change
+`API_PORT` and `FRONTEND_PORT` in `.env` and use those ports in the URLs above.
+Stop the stack with `docker compose down`; the PostgreSQL volume is retained.
 
 The backend and worker load `.env` from the repository root. Frontend environment
 variables belong in `frontend/.env.local`; only expose public values with Vite's

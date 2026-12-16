@@ -9,3 +9,10 @@ def test_openapi_document_is_served() -> None:
 
     assert response.status_code == 200
     assert response.json()["info"]["title"] == "MuteAI"
+
+
+def test_health_returns_ok() -> None:
+    response = TestClient(app).get("/health")
+
+    assert response.status_code == 200
+    assert response.json() == {"status": "ok"}
