@@ -29,6 +29,8 @@ services:
       WHISPERX_MODEL_SIZE: ${WHISPERX_MODEL_SIZE:-small}
       WHISPERX_DEVICE: ${WHISPERX_DEVICE:-cpu}
       WHISPERX_COMPUTE_TYPE: ${WHISPERX_COMPUTE_TYPE:-int8}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      MUTEAI_LLM_MODEL: ${MUTEAI_LLM_MODEL:-gpt-4o-mini}
     volumes:
       - ./worker/src:/app/worker/src:ro
     depends_on:

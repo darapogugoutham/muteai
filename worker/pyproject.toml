@@ -14,6 +14,7 @@ dependencies = [
 
 [project.optional-dependencies]
 asr = ["whisperx>=3.8.4,<3.9"]
+llm = ["openai>=2,<3"]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/muteai_worker"]
