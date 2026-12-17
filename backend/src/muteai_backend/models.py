@@ -8,6 +8,7 @@ from datetime import datetime
 from typing import Any
 
 from sqlalchemy import (
+    JSON,
     BigInteger,
     CheckConstraint,
     DateTime,
@@ -99,6 +100,9 @@ class Job(Base):
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
     )
     enqueued_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    transcript: Mapped[list[dict[str, Any]] | None] = mapped_column(JSON)
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    render_mode: Mapped[str | None] = mapped_column(String(8))
 
     user: Mapped[User] = relationship(back_populates="jobs")
     intervals: Mapped[list[DetectedInterval]] = relationship(

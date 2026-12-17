@@ -12,7 +12,7 @@ from unittest.mock import MagicMock
 import pytest
 from muteai_backend.models import Base, DetectedInterval, File, Job, JobStatus, User
 from muteai_worker.targets import Interval
-from muteai_worker.tasks import process_job
+from muteai_worker.tasks import process_job, render_job
 from sqlalchemy import create_engine, select
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session
@@ -105,6 +105,7 @@ def test_celery_registers_the_queued_task_name() -> None:
 
     app.loader.import_default_modules()
     assert "muteai.process_job" in app.tasks
+    assert "muteai.render_job" in app.tasks
 
 
 def test_process_job_saves_deterministic_intervals_and_cleans_files(
@@ -128,6 +129,8 @@ def test_process_job_saves_deterministic_intervals_and_cleans_files(
     with Session(engine) as db:
         job = db.get(Job, job_id)
         assert job is not None and job.status == JobStatus.AWAITING_REVIEW
+        assert job.transcript is not None
+        assert [word["text"] for word in job.transcript] == ["Hello", "damn"]
         intervals = db.scalars(
             select(DetectedInterval).where(DetectedInterval.job_id == job_id)
         ).all()
@@ -248,4 +251,79 @@ def test_llm_failure_sets_failed_and_cleans_files(
         assert job is not None and job.status == JobStatus.FAILED
         assert job.error_message is not None and "LLM failed" in job.error_message
         assert db.query(DetectedInterval).filter_by(job_id=job_id).count() == 0
+    assert paths and all(not path.exists() for path in paths)
+
+
+def test_render_job_uploads_output_and_marks_done(
+    setup_job: tuple[uuid.UUID, Engine, MagicMock, list[Path]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import muteai_worker.tasks as tasks
+
+    job_id, engine, s3, paths = setup_job
+    with Session(engine) as db:
+        job = db.get(Job, job_id)
+        assert job is not None
+        job.status = JobStatus.RENDERING
+        job.render_mode = "beep"
+        db.add(DetectedInterval(job_id=job_id, start_seconds=0.4, end_seconds=0.7))
+        db.commit()
+
+    def fake_render(video: Path, intervals: list[Interval], mode: str) -> Path:
+        assert mode == "beep"
+        assert intervals == [Interval(0.4, 0.7)]
+        with Session(engine) as db:
+            job = db.get(Job, job_id)
+            assert job is not None and job.status == JobStatus.RENDERING
+        output = video.with_name("rendered.mp4")
+        output.write_bytes(b"rendered video")
+        paths.append(output)
+        return output
+
+    monkeypatch.setattr(tasks, "render", fake_render)
+
+    render_job(str(job_id))
+
+    with Session(engine) as db:
+        job = db.get(Job, job_id)
+        assert job is not None and job.status == JobStatus.DONE
+        output_file = db.query(File).filter_by(job_id=job_id, kind="output").one()
+        assert output_file.storage_path == f"jobs/{job_id}/output.mp4"
+        assert output_file.size_bytes == len(b"rendered video")
+    s3.upload_file.assert_called_once()
+    assert s3.upload_file.call_args.args[1:] == (
+        "test-videos",
+        f"jobs/{job_id}/output.mp4",
+    )
+    assert paths and all(not path.exists() for path in paths)
+
+
+def test_render_failure_marks_failed_and_cleans_files(
+    setup_job: tuple[uuid.UUID, Engine, MagicMock, list[Path]],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import muteai_worker.tasks as tasks
+
+    job_id, engine, _, paths = setup_job
+    with Session(engine) as db:
+        job = db.get(Job, job_id)
+        assert job is not None
+        job.status = JobStatus.RENDERING
+        job.render_mode = "mute"
+        db.commit()
+    monkeypatch.setattr(
+        tasks, "render", MagicMock(side_effect=RuntimeError("FFmpeg render failed"))
+    )
+
+    with pytest.raises(RuntimeError, match="FFmpeg render failed"):
+        render_job(str(job_id))
+
+    with Session(engine) as db:
+        job = db.get(Job, job_id)
+        assert job is not None and job.status == JobStatus.FAILED
+        assert (
+            job.error_message is not None
+            and "FFmpeg render failed" in job.error_message
+        )
+        assert db.query(File).filter_by(job_id=job_id, kind="output").count() == 0
     assert paths and all(not path.exists() for path in paths)

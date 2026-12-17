@@ -1,8 +1,8 @@
 # MuteAI
 
 Monorepo with a FastAPI service, media processing worker, and Vite frontend.
-The upload/job routes and analysis task are available; the frontend and review
-to rendering flow are still being built.
+The upload, review, and render API routes are available; the frontend and
+authentication are still being built.
 
 ## Structure
 
@@ -144,6 +144,16 @@ image to install its new database and S3 dependencies. The upload metadata
 check does not inspect video bytes; FFmpeg validates media when the worker
 extracts audio. There is no authentication route yet, so `user_id` must refer
 to an existing user and this API should not be exposed publicly as-is.
+
+`GET /jobs/{id}` returns status, error, aligned transcript words, and detected
+intervals. `PATCH /jobs/{id}/intervals` replaces the list with reviewed time
+ranges and confirms the review; an empty list confirms that nothing should be
+muted. `POST /jobs/{id}/render` accepts `{"mode":"mute"}` or
+`{"mode":"beep"}` and returns 409 until review is confirmed. The render task
+downloads the input, applies the reviewed intervals, uploads an MP4, and sets
+the job to `done`. `GET /jobs/{id}/download` then returns an S3 download URL
+valid for one hour. Apply the latest Alembic migration and rebuild both API
+and worker images before using these routes.
 
 ## Transcription
 

@@ -9,7 +9,7 @@ from botocore.exceptions import ClientError
 from fastapi.testclient import TestClient
 from muteai_backend.jobs import MAX_UPLOAD_BYTES, get_queue, get_s3_client, get_session
 from muteai_backend.main import app
-from muteai_backend.models import Base, File, Job, JobStatus, User
+from muteai_backend.models import Base, DetectedInterval, File, Job, JobStatus, User
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 from sqlalchemy.pool import StaticPool
@@ -211,3 +211,153 @@ def test_queue_failure_does_not_mark_job_enqueued(
     db.expire_all()
     job = db.get(Job, job_id)
     assert job is not None and job.enqueued_at is None
+
+
+def review_job(db: Session, user_id: uuid.UUID) -> Job:
+    job = Job(
+        id=uuid.uuid4(),
+        user_id=user_id,
+        prompt="mute bad words",
+        status=JobStatus.AWAITING_REVIEW,
+        transcript=[
+            {"text": "hello", "start": 0.1, "end": 0.3, "confidence": 0.9},
+            {"text": "damn", "start": 0.5, "end": 0.7, "confidence": 0.8},
+        ],
+    )
+    job.intervals.append(
+        DetectedInterval(start_seconds=0.4, end_seconds=0.8, matched_text="damn")
+    )
+    db.add(job)
+    db.commit()
+    return job
+
+
+def test_get_job_returns_status_intervals_and_transcript(
+    api: tuple[TestClient, uuid.UUID, MagicMock, MagicMock, Session],
+) -> None:
+    client, user_id, _, _, db = api
+    job = review_job(db, user_id)
+
+    response = client.get(f"/jobs/{job.id}")
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["id"] == str(job.id)
+    assert body["status"] == "awaiting_review"
+    assert body["transcript"] == job.transcript
+    assert body["intervals"][0]["start"] == 0.4
+    assert body["intervals"][0]["end"] == 0.8
+    assert body["intervals"][0]["matched_text"] == "damn"
+    assert client.get(f"/jobs/{uuid.uuid4()}").status_code == 404
+
+
+def test_patch_intervals_confirms_and_replaces_review_list(
+    api: tuple[TestClient, uuid.UUID, MagicMock, MagicMock, Session],
+) -> None:
+    client, user_id, _, _, db = api
+    job = review_job(db, user_id)
+
+    response = client.patch(
+        f"/jobs/{job.id}/intervals",
+        json={"intervals": [{"start": 0.5, "end": 0.7}]},
+    )
+
+    assert response.status_code == 200
+    db.expire_all()
+    saved = db.get(Job, job.id)
+    assert saved is not None and saved.reviewed_at is not None
+    intervals = db.query(DetectedInterval).filter_by(job_id=job.id).all()
+    assert [(item.start_seconds, item.end_seconds) for item in intervals] == [
+        (0.5, 0.7)
+    ]
+    assert response.json()["intervals"][0]["matched_text"] == "damn"
+    assert (
+        client.patch(
+            f"/jobs/{job.id}/intervals",
+            json={"intervals": [{"start": 0.8, "end": 0.4}]},
+        ).status_code
+        == 422
+    )
+
+
+def test_render_before_review_returns_409_then_enqueues_after_confirmation(
+    api: tuple[TestClient, uuid.UUID, MagicMock, MagicMock, Session],
+) -> None:
+    client, user_id, _, queue, db = api
+    job = review_job(db, user_id)
+
+    early = client.post(f"/jobs/{job.id}/render", json={"mode": "beep"})
+    assert early.status_code == 409
+    queue.send_task.assert_not_called()
+
+    confirmed = client.patch(f"/jobs/{job.id}/intervals", json={"intervals": []})
+    assert confirmed.status_code == 200
+    started = client.post(f"/jobs/{job.id}/render", json={"mode": "beep"})
+    assert started.status_code == 202
+    assert started.json() == {"id": str(job.id), "status": "rendering", "mode": "beep"}
+    db.expire_all()
+    saved = db.get(Job, job.id)
+    assert saved is not None and saved.status == JobStatus.RENDERING
+    assert saved.render_mode == "beep"
+    queue.send_task.assert_called_once_with(
+        "muteai.render_job", args=[str(job.id)], task_id=f"render-{job.id}"
+    )
+    assert (
+        client.post(f"/jobs/{job.id}/render", json={"mode": "mute"}).status_code == 409
+    )
+
+
+def test_download_requires_done_and_returns_one_hour_url(
+    api: tuple[TestClient, uuid.UUID, MagicMock, MagicMock, Session],
+) -> None:
+    client, user_id, s3, _, db = api
+    job = review_job(db, user_id)
+    assert client.get(f"/jobs/{job.id}/download").status_code == 409
+
+    job.status = JobStatus.DONE
+    key = f"jobs/{job.id}/output.mp4"
+    db.add(File(job_id=job.id, kind="output", storage_path=key, size_bytes=50))
+    db.commit()
+    s3.generate_presigned_url.return_value = (
+        "https://bucket.example/output?signature=example"
+    )
+
+    response = client.get(f"/jobs/{job.id}/download")
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "url": "https://bucket.example/output?signature=example",
+        "expires_in": 3600,
+    }
+    s3.generate_presigned_url.assert_called_once_with(
+        "get_object", Params={"Bucket": "test-videos", "Key": key}, ExpiresIn=3600
+    )
+
+
+def test_review_is_rejected_before_detection(
+    api: tuple[TestClient, uuid.UUID, MagicMock, MagicMock, Session],
+) -> None:
+    client, user_id, _, _, _ = api
+    job_id = client.post("/jobs", json=request_body(user_id)).json()["id"]
+
+    response = client.patch(f"/jobs/{job_id}/intervals", json={"intervals": []})
+
+    assert response.status_code == 409
+
+
+def test_render_queue_failure_keeps_job_reviewed(
+    api: tuple[TestClient, uuid.UUID, MagicMock, MagicMock, Session],
+) -> None:
+    client, user_id, _, queue, db = api
+    job = review_job(db, user_id)
+    client.patch(f"/jobs/{job.id}/intervals", json={"intervals": []})
+    queue.send_task.side_effect = ConnectionError("Redis unavailable")
+
+    response = client.post(f"/jobs/{job.id}/render", json={"mode": "mute"})
+
+    assert response.status_code == 503
+    db.expire_all()
+    saved = db.get(Job, job.id)
+    assert saved is not None and saved.status == JobStatus.AWAITING_REVIEW
+    assert saved.reviewed_at is not None
+    assert saved.render_mode is None
