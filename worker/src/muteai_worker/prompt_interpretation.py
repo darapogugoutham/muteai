@@ -89,18 +89,30 @@ def interpret_prompt(
     if not transcript_segments:
         return []
 
+    provider = os.getenv("MUTEAI_LLM_PROVIDER", "openai").lower()
+    if provider not in {"openai", "groq"}:
+        raise PromptInterpretationError(f"Unsupported LLM provider: {provider}")
+    groq_key = os.getenv("GROQ_API_KEY") if provider == "groq" else None
+    if provider == "groq" and not groq_key:
+        raise PromptInterpretationError("GROQ_API_KEY is required for Groq")
+
     model_client: Any = client
     if model_client is None:
         from openai import OpenAI
 
-        model_client = OpenAI()
+        model_client = (
+            OpenAI(api_key=groq_key, base_url="https://api.groq.com/openai/v1")
+            if provider == "groq"
+            else OpenAI()
+        )
 
     transcript = [
         {"index": index, "text": word.text}
         for index, word in enumerate(transcript_segments)
     ]
     request = {
-        "model": os.getenv("MUTEAI_LLM_MODEL", "gpt-4o-mini"),
+        "model": os.getenv("MUTEAI_LLM_MODEL")
+        or ("openai/gpt-oss-20b" if provider == "groq" else "gpt-4o-mini"),
         "temperature": 0,
         "input": [
             {"role": "system", "content": _SYSTEM_INSTRUCTIONS},
@@ -119,8 +131,9 @@ def interpret_prompt(
                 "schema": _SPAN_SCHEMA,
             }
         },
-        "store": False,
     }
+    if provider == "openai":
+        request["store"] = False
 
     for attempt in range(2):
         response = model_client.responses.create(**request)

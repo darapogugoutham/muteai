@@ -24,6 +24,6 @@ markers = ["integration: runs a real model and may download model weights"]
 
 [tool.mypy]
 python_version = "3.11"
-mypy_path = ["backend/src", "worker/src"]
-packages = ["muteai_backend", "muteai_worker"]
+mypy_path = [".", "backend/src", "worker/src"]
+packages = ["muteai", "muteai_backend", "muteai_worker"]
 ignore_missing_imports = true

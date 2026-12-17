@@ -45,6 +45,8 @@ def test_selects_phone_and_email_spans_from_existing_words(
 
     assert intervals == [Interval(0.4, 1.1), Interval(1.9, 2.7)]
     request = client.responses.create.call_args.kwargs
+    assert request["model"] == "gpt-4o-mini"
+    assert request["store"] is False
     assert request["temperature"] == 0
     assert request["text"]["format"]["type"] == "json_schema"
     assert request["text"]["format"]["strict"] is True
@@ -93,3 +95,37 @@ def test_invalid_transcript_timestamps_are_rejected_before_llm() -> None:
         interpret_prompt("mute bad", invalid, client=client)
 
     client.responses.create.assert_not_called()
+
+
+def test_groq_uses_its_key_model_and_endpoint(
+    monkeypatch: pytest.MonkeyPatch, transcript: list[Word]
+) -> None:
+    import openai
+
+    api = client_with('{"matches": [{"start_word": 1, "end_word": 2}]}')
+    constructor = MagicMock(return_value=api)
+    monkeypatch.setattr(openai, "OpenAI", constructor)
+    monkeypatch.setenv("MUTEAI_LLM_PROVIDER", "groq")
+    monkeypatch.setenv("GROQ_API_KEY", "test-groq-key")
+    monkeypatch.delenv("MUTEAI_LLM_MODEL", raising=False)
+
+    assert interpret_prompt("mute phone numbers", transcript) == [Interval(0.4, 1.1)]
+
+    constructor.assert_called_once_with(
+        api_key="test-groq-key", base_url="https://api.groq.com/openai/v1"
+    )
+    request = api.responses.create.call_args.kwargs
+    assert request["model"] == "openai/gpt-oss-20b"
+    assert request["temperature"] == 0
+    assert request["text"]["format"]["strict"] is True
+    assert "store" not in request
+
+
+def test_groq_without_key_fails_before_request(
+    monkeypatch: pytest.MonkeyPatch, transcript: list[Word]
+) -> None:
+    monkeypatch.setenv("MUTEAI_LLM_PROVIDER", "groq")
+    monkeypatch.delenv("GROQ_API_KEY", raising=False)
+
+    with pytest.raises(PromptInterpretationError, match="GROQ_API_KEY"):
+        interpret_prompt("mute phone numbers", transcript)

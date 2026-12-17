@@ -20,13 +20,13 @@ test:
 	$(NPM) run test --workspace frontend
 
 lint:
-	$(PYTHON) -m ruff check backend worker
-	$(PYTHON) -m ruff format --check backend worker
+	$(PYTHON) -m ruff check backend worker muteai
+	$(PYTHON) -m ruff format --check backend worker muteai
 	$(PYTHON) -m mypy
 	$(NPM) run lint --workspace frontend
 	$(NPM) run format:check --workspace frontend
 
 format:
-	$(PYTHON) -m ruff check --fix backend worker
-	$(PYTHON) -m ruff format backend worker
+	$(PYTHON) -m ruff check --fix backend worker muteai
+	$(PYTHON) -m ruff format backend worker muteai
 	$(NPM) run format --workspace frontend
