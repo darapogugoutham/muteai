@@ -1,8 +1,8 @@
 # MuteAI
 
 Monorepo with a FastAPI service, media processing worker, and Vite frontend.
-The upload, review, and render API routes are available; the frontend and
-authentication are still being built.
+The upload, review, render, and authentication API routes are available; the
+frontend is still being built.
 
 ## Structure
 
@@ -120,11 +120,24 @@ round-trips and state rules without requiring a running PostgreSQL server.
 
 ## Direct uploads and jobs
 
+Set `MUTEAI_JWT_SECRET` in ignored `.env` to a unique value of at least 32
+bytes (`openssl rand -hex 32` generates one). `POST /auth/register` accepts
+`{"email":"you@example.com","password":"at least 12 characters"}` and returns a
+15-minute JWT access token. `POST /auth/login` returns a new token for a valid
+email and password. Passwords are stored as Argon2id hashes. Send
+`Authorization: Bearer <access_token>` on every `/jobs` request. Job ownership
+comes from that token; another user receives 404 for a job they do not own.
+Existing users without a password hash cannot log in; they need an out-of-band
+account migration because a password reset flow is not implemented. The API
+limits each authenticated user to 10 valid job-creation attempts per hour using
+a shared Redis counter; excess
+requests receive 429 with `Retry-After`.
+
 Set `MUTEAI_S3_BUCKET` to a private S3 bucket and provide AWS credentials to
 the API (or use an IAM role). The signing identity needs permission to upload
 objects and read their metadata. Rebuild the API image after dependency changes.
-`POST /jobs` accepts JSON with an existing `user_id`, `filename`,
-`content_type`, `size_bytes`, and `prompt`. Supported pairs are `.mp4` /
+`POST /jobs` accepts JSON with `filename`, `content_type`, `size_bytes`, and
+`prompt`; do not send a `user_id`. Supported pairs are `.mp4` /
 `video/mp4`, `.mov` / `video/quicktime`, `.mkv` / `video/x-matroska`, and `.webm` /
 `video/webm`. The declared size must be between 1 byte and 500 MiB.
 
@@ -142,8 +155,7 @@ failure message and removes temporary files if processing fails. Its own log
 messages are single-line JSON with `job_id` on every line. Rebuild the worker
 image to install its new database and S3 dependencies. The upload metadata
 check does not inspect video bytes; FFmpeg validates media when the worker
-extracts audio. There is no authentication route yet, so `user_id` must refer
-to an existing user and this API should not be exposed publicly as-is.
+extracts audio.
 
 `GET /jobs/{id}` returns status, error, aligned transcript words, and detected
 intervals. `PATCH /jobs/{id}/intervals` replaces the list with reviewed time

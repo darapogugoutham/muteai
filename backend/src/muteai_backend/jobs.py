@@ -2,7 +2,6 @@
 
 import os
 import uuid
-from collections.abc import Iterator
 from datetime import datetime, timezone
 from functools import lru_cache
 from pathlib import Path
@@ -13,12 +12,14 @@ from botocore.config import Config
 from botocore.exceptions import BotoCoreError, ClientError
 from celery import Celery
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, Field, model_validator
-from sqlalchemy import create_engine, delete, select
-from sqlalchemy.engine import Engine
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
+from muteai_backend.auth import get_current_user
+from muteai_backend.database import get_session
 from muteai_backend.models import DetectedInterval, File, Job, JobStatus, User
+from muteai_backend.rate_limit import JobCreationLimiter, get_rate_limiter
 
 MAX_UPLOAD_BYTES = 500 * 1024 * 1024
 UPLOAD_EXPIRES_SECONDS = 900
@@ -34,7 +35,8 @@ router = APIRouter(prefix="/jobs", tags=["jobs"])
 
 
 class CreateJobRequest(BaseModel):
-    user_id: uuid.UUID
+    model_config = ConfigDict(extra="forbid")
+
     filename: str
     content_type: str
     size_bytes: int = Field(gt=0, le=MAX_UPLOAD_BYTES)
@@ -123,19 +125,6 @@ class DownloadResponse(BaseModel):
     expires_in: int = DOWNLOAD_EXPIRES_SECONDS
 
 
-@lru_cache
-def _engine() -> Engine:
-    url = os.getenv("DATABASE_URL")
-    if not url:
-        raise RuntimeError("DATABASE_URL is required")
-    return create_engine(url, pool_pre_ping=True)
-
-
-def get_session() -> Iterator[Session]:
-    with Session(_engine()) as session:
-        yield session
-
-
 def get_s3_client() -> Any:
     return boto3.client("s3", config=Config(signature_version="s3v4"))
 
@@ -151,6 +140,15 @@ def _bucket() -> str:
     if not bucket:
         raise HTTPException(503, "MUTEAI_S3_BUCKET is not configured")
     return bucket
+
+
+def _owned_job(
+    db: Session, job_id: uuid.UUID, user: User, *, lock: bool = False
+) -> Job:
+    job = db.get(Job, job_id, with_for_update=lock)
+    if job is None or job.user_id != user.id:
+        raise HTTPException(404, "Job not found")
+    return job
 
 
 def _job_detail(db: Session, job: Job) -> JobDetail:
@@ -182,14 +180,15 @@ def _job_detail(db: Session, job: Job) -> JobDetail:
 @router.post("", response_model=CreateJobResponse, status_code=201)
 def create_job(
     request: CreateJobRequest,
+    user: User = Depends(get_current_user),
     db: Session = Depends(get_session),
     s3: Any = Depends(get_s3_client),
+    limiter: JobCreationLimiter = Depends(get_rate_limiter),
 ) -> CreateJobResponse:
     bucket = _bucket()
-    if db.get(User, request.user_id) is None:
-        raise HTTPException(404, "User not found")
+    limiter.check(user.id)
 
-    job = Job(id=uuid.uuid4(), user_id=request.user_id, prompt=request.prompt)
+    job = Job(id=uuid.uuid4(), user_id=user.id, prompt=request.prompt)
     key = f"jobs/{job.id}/input{Path(request.filename).suffix.lower()}"
     try:
         signed = s3.generate_presigned_post(
@@ -225,14 +224,13 @@ def create_job(
 @router.post("/{job_id}/start", response_model=StartJobResponse, status_code=202)
 def start_job(
     job_id: uuid.UUID,
+    user: User = Depends(get_current_user),
     db: Session = Depends(get_session),
     s3: Any = Depends(get_s3_client),
     queue: Any = Depends(get_queue),
 ) -> StartJobResponse:
+    job = _owned_job(db, job_id, user, lock=True)
     bucket = _bucket()
-    job = db.get(Job, job_id, with_for_update=True)
-    if job is None:
-        raise HTTPException(404, "Job not found")
     if job.status != JobStatus.QUEUED or job.enqueued_at is not None:
         raise HTTPException(409, "Job has already started")
     input_file = db.scalar(
@@ -273,10 +271,12 @@ def start_job(
 
 
 @router.get("/{job_id}", response_model=JobDetail)
-def get_job(job_id: uuid.UUID, db: Session = Depends(get_session)) -> JobDetail:
-    job = db.get(Job, job_id)
-    if job is None:
-        raise HTTPException(404, "Job not found")
+def get_job(
+    job_id: uuid.UUID,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_session),
+) -> JobDetail:
+    job = _owned_job(db, job_id, user)
     return _job_detail(db, job)
 
 
@@ -284,11 +284,10 @@ def get_job(job_id: uuid.UUID, db: Session = Depends(get_session)) -> JobDetail:
 def review_intervals(
     job_id: uuid.UUID,
     request: ReviewIntervalsRequest,
+    user: User = Depends(get_current_user),
     db: Session = Depends(get_session),
 ) -> JobDetail:
-    job = db.get(Job, job_id, with_for_update=True)
-    if job is None:
-        raise HTTPException(404, "Job not found")
+    job = _owned_job(db, job_id, user, lock=True)
     if job.status != JobStatus.AWAITING_REVIEW:
         raise HTTPException(409, "Job is not awaiting review")
 
@@ -318,12 +317,11 @@ def review_intervals(
 def start_render(
     job_id: uuid.UUID,
     request: RenderRequest,
+    user: User = Depends(get_current_user),
     db: Session = Depends(get_session),
     queue: Any = Depends(get_queue),
 ) -> RenderResponse:
-    job = db.get(Job, job_id, with_for_update=True)
-    if job is None:
-        raise HTTPException(404, "Job not found")
+    job = _owned_job(db, job_id, user, lock=True)
     if job.status != JobStatus.AWAITING_REVIEW or job.reviewed_at is None:
         raise HTTPException(409, "Review must be confirmed before rendering")
 
@@ -344,12 +342,11 @@ def start_render(
 @router.get("/{job_id}/download", response_model=DownloadResponse)
 def download_job(
     job_id: uuid.UUID,
+    user: User = Depends(get_current_user),
     db: Session = Depends(get_session),
     s3: Any = Depends(get_s3_client),
 ) -> DownloadResponse:
-    job = db.get(Job, job_id)
-    if job is None:
-        raise HTTPException(404, "Job not found")
+    job = _owned_job(db, job_id, user)
     if job.status != JobStatus.DONE:
         raise HTTPException(409, "Job is not finished")
     output = db.scalar(select(File).where(File.job_id == job_id, File.kind == "output"))

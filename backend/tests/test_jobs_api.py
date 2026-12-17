@@ -7,9 +7,11 @@ from unittest.mock import MagicMock
 import pytest
 from botocore.exceptions import ClientError
 from fastapi.testclient import TestClient
+from muteai_backend.auth import get_current_user
 from muteai_backend.jobs import MAX_UPLOAD_BYTES, get_queue, get_s3_client, get_session
 from muteai_backend.main import app
 from muteai_backend.models import Base, DetectedInterval, File, Job, JobStatus, User
+from muteai_backend.rate_limit import get_rate_limiter
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 from sqlalchemy.pool import StaticPool
@@ -43,6 +45,8 @@ def api(
     app.dependency_overrides[get_session] = session_override
     app.dependency_overrides[get_s3_client] = lambda: s3
     app.dependency_overrides[get_queue] = lambda: queue
+    app.dependency_overrides[get_current_user] = lambda: user
+    app.dependency_overrides[get_rate_limiter] = lambda: MagicMock()
     try:
         with TestClient(app) as client:
             yield client, user.id, s3, queue, db
@@ -54,7 +58,6 @@ def api(
 
 def request_body(user_id: uuid.UUID, **overrides: object) -> dict[str, object]:
     body: dict[str, object] = {
-        "user_id": str(user_id),
         "filename": "clip.mp4",
         "content_type": "video/mp4",
         "size_bytes": 1_000_000,
