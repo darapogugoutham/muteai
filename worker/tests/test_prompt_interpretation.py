@@ -1,6 +1,7 @@
 """Prompt selection tests use an injected LLM client, never the network."""
 
-from types import SimpleNamespace
+import sys
+from types import ModuleType, SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
@@ -100,11 +101,11 @@ def test_invalid_transcript_timestamps_are_rejected_before_llm() -> None:
 def test_groq_uses_its_key_model_and_endpoint(
     monkeypatch: pytest.MonkeyPatch, transcript: list[Word]
 ) -> None:
-    import openai
-
     api = client_with('{"matches": [{"start_word": 1, "end_word": 2}]}')
     constructor = MagicMock(return_value=api)
-    monkeypatch.setattr(openai, "OpenAI", constructor)
+    openai = ModuleType("openai")
+    setattr(openai, "OpenAI", constructor)
+    monkeypatch.setitem(sys.modules, "openai", openai)
     monkeypatch.setenv("MUTEAI_LLM_PROVIDER", "groq")
     monkeypatch.setenv("GROQ_API_KEY", "test-groq-key")
     monkeypatch.delenv("MUTEAI_LLM_MODEL", raising=False)
