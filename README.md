@@ -1,7 +1,8 @@
 # MuteAI
 
-Monorepo scaffold with an API health endpoint. No product routes, UI features,
-or background tasks have been implemented.
+Monorepo with a FastAPI service, media processing modules, and a Vite frontend.
+The upload/job routes are available; the frontend and Celery processing task
+are still being built.
 
 ## Structure
 
@@ -116,6 +117,28 @@ export `DATABASE_URL` with a `postgresql+psycopg://` URL, then run
 `.venv/bin/python -m alembic -c backend/alembic.ini upgrade head`. Compose
 sets its internal URL automatically. Tests use SQLite to check migration
 round-trips and state rules without requiring a running PostgreSQL server.
+
+## Direct uploads and jobs
+
+Set `MUTEAI_S3_BUCKET` to a private S3 bucket and provide AWS credentials to
+the API (or use an IAM role). The signing identity needs permission to upload
+objects and read their metadata. Rebuild the API image after dependency changes.
+`POST /jobs` accepts JSON with an existing `user_id`, `filename`,
+`content_type`, `size_bytes`, and `prompt`. Supported pairs are `.mp4` /
+`video/mp4`, `.mov` / `video/quicktime`, `.mkv` / `video/x-matroska`, and `.webm` /
+`video/webm`. The declared size must be between 1 byte and 500 MiB.
+
+The response contains the job ID and a presigned S3 **POST** `url` and `fields`.
+Send all returned fields plus the file as a multipart form directly to that URL.
+The form expires after 15 minutes and its signed policy limits the upload size
+and content type. Once S3 reports a successful upload, call
+`POST /jobs/{id}/start`. The API checks the S3 object's size and media type,
+then sends `muteai.process_job` to Celery and records `enqueued_at` to reject
+duplicate starts. The actual Celery processing task is not registered yet.
+The upload metadata check does not inspect video bytes; media decoding will
+validate the content when processing is implemented. There is no authentication
+route yet, so `user_id` must refer to an existing user and this API should not
+be exposed publicly as-is.
 
 ## Transcription
 

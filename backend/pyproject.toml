@@ -9,6 +9,8 @@ description = "MuteAI FastAPI service scaffold"
 requires-python = ">=3.11"
 dependencies = [
     "alembic>=1.13,<2",
+    "boto3>=1.34,<2",
+    "celery[redis]>=5.4,<6",
     "fastapi>=0.115,<1",
     "psycopg[binary]>=3,<4",
     "SQLAlchemy>=2.0,<2.1",

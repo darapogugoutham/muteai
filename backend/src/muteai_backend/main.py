@@ -2,7 +2,10 @@
 
 from fastapi import FastAPI
 
+from muteai_backend.jobs import router as jobs_router
+
 app = FastAPI(title="MuteAI")
+app.include_router(jobs_router)
 
 
 @app.get("/health")
