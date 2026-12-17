@@ -85,6 +85,38 @@ The pre-commit hooks run Ruff on Python files and Prettier on frontend files.
 They use the locally installed `.venv` and `node_modules`. GitHub Actions runs
 Python lint/tests and frontend lint/tests on every push and pull request.
 
+## Database schema
+
+SQLAlchemy models in `backend/src/muteai_backend/models.py` define four tables:
+
+| Table | Purpose |
+| --- | --- |
+| `users` | Account ID, unique email, creation time. |
+| `jobs` | Owner, prompt, processing status, timestamps, and failure message. |
+| `detected_intervals` | Time ranges and optional matched text for a job. |
+| `files` | Input/output file references, type, and optional size for a job. |
+
+`jobs.status` is a PostgreSQL enum: `queued`, `transcribing`, `detecting`,
+`awaiting_review`, `rendering`, `done`, or `failed`. Call `Job.transition_to()`
+to follow that order; any active state can move to `failed` with a nonempty
+error message. `done` and `failed` are terminal. The database also rejects a
+failed job without an error message and invalid interval time ranges.
+
+The initial Alembic revision creates the tables and indexes. Apply it to the
+Compose PostgreSQL service after rebuilding the API image:
+
+```sh
+docker compose build api
+docker compose run --rm api alembic -c /app/backend/alembic.ini upgrade head
+```
+
+Run `docker compose run --rm api alembic -c /app/backend/alembic.ini current`
+to see the applied revision. For a separately managed PostgreSQL database,
+export `DATABASE_URL` with a `postgresql+psycopg://` URL, then run
+`.venv/bin/python -m alembic -c backend/alembic.ini upgrade head`. Compose
+sets its internal URL automatically. Tests use SQLite to check migration
+round-trips and state rules without requiring a running PostgreSQL server.
+
 ## Transcription
 
 `worker/src/muteai_worker/transcription.py` exposes `transcribe(wav_path)` and

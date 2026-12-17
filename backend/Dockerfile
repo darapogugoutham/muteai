@@ -7,6 +7,8 @@ RUN apt-get update \
 WORKDIR /app
 COPY backend/pyproject.toml /app/backend/pyproject.toml
 COPY backend/src /app/backend/src
+COPY backend/alembic.ini /app/backend/alembic.ini
+COPY backend/alembic /app/backend/alembic
 RUN python -m pip install --no-cache-dir -e /app/backend
 
 EXPOSE 8000
