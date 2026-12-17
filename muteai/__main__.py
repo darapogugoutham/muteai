@@ -1,27 +1,15 @@
 """Run the local extract, transcribe, match, and render pipeline."""
 
 import argparse
-import re
 import shutil
 from pathlib import Path
 from typing import Sequence
 
 from dotenv import load_dotenv
 from muteai_worker.audio import extract_audio
-from muteai_worker.prompt_interpretation import interpret_prompt
+from muteai_worker.matching import match_prompt
 from muteai_worker.render import render
-from muteai_worker.targets import Interval, find_targets
-from muteai_worker.transcription import Word, transcribe
-
-
-def _match(prompt: str, words: list[Word]) -> list[Interval]:
-    request = prompt.strip().casefold()
-    if request in {"mute bad words", "mute profanity"}:
-        return find_targets(words, "profanity")
-    simple_word = re.fullmatch(r"mute\s+(\S+)", request)
-    if simple_word:
-        return find_targets(words, [simple_word.group(1)])
-    return interpret_prompt(prompt, words)
+from muteai_worker.transcription import transcribe
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -56,7 +44,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 "WhisperX is not installed. Use Python 3.11–3.13 and install "
                 "the worker ASR extra: python -m pip install -e './worker[asr]'"
             )
-        intervals = _match(args.prompt, words)
+        intervals = match_prompt(args.prompt, words)
         print("Detected words:")
         for word in words:
             print(f"  {word.text}  {word.start:.3f}–{word.end:.3f}")

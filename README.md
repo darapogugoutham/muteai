@@ -1,14 +1,14 @@
 # MuteAI
 
-Monorepo with a FastAPI service, media processing modules, and a Vite frontend.
-The upload/job routes are available; the frontend and Celery processing task
-are still being built.
+Monorepo with a FastAPI service, media processing worker, and Vite frontend.
+The upload/job routes and analysis task are available; the frontend and review
+to rendering flow are still being built.
 
 ## Structure
 
 - `backend/`: installable FastAPI package under `src/muteai_backend/`, with a startup test in `tests/`.
 - `frontend/`: React + TypeScript + Vite workspace with a blank React entry point, ESLint, Prettier, and Vitest.
-- `worker/`: installable Celery package under `src/muteai_worker/`, configured for a Redis broker; no tasks are registered.
+- `worker/`: installable Celery package under `src/muteai_worker/`, with the `muteai.process_job` analysis task and a Redis broker.
 - `README.md` and `.env.example`: shared setup instructions and a non-secret configuration template; keep local values in ignored `.env`.
 - `Makefile`, root package/configuration files, and `.gitignore`: shared development commands and exclusions for Python, Node, media, and local environment files.
 
@@ -134,11 +134,16 @@ The form expires after 15 minutes and its signed policy limits the upload size
 and content type. Once S3 reports a successful upload, call
 `POST /jobs/{id}/start`. The API checks the S3 object's size and media type,
 then sends `muteai.process_job` to Celery and records `enqueued_at` to reject
-duplicate starts. The actual Celery processing task is not registered yet.
-The upload metadata check does not inspect video bytes; media decoding will
-validate the content when processing is implemented. There is no authentication
-route yet, so `user_id` must refer to an existing user and this API should not
-be exposed publicly as-is.
+duplicate starts. The worker downloads the video to a temporary directory,
+extracts and transcribes audio, detects intervals using local rules for
+profanity or a single word and the configured LLM for broader prompts, then
+saves matched intervals and sets the job to `awaiting_review`. It records a
+failure message and removes temporary files if processing fails. Its own log
+messages are single-line JSON with `job_id` on every line. Rebuild the worker
+image to install its new database and S3 dependencies. The upload metadata
+check does not inspect video bytes; FFmpeg validates media when the worker
+extracts audio. There is no authentication route yet, so `user_id` must refer
+to an existing user and this API should not be exposed publicly as-is.
 
 ## Transcription
 

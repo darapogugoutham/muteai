@@ -13,7 +13,7 @@ dev-frontend:
 	$(NPM) run dev --workspace frontend
 
 dev-worker:
-	$(PYTHON) -m celery -A muteai_worker.celery_app:app worker --loglevel=info
+	MUTEAI_LOAD_DOTENV=1 $(PYTHON) -m celery -A muteai_worker.celery_app:app worker --loglevel=info
 
 test:
 	$(PYTHON) -m pytest
